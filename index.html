@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>משחקי לוח הכפל</title>
+<style>
+:root{--bg:#fff8e7;--card:#fde4c8;--text:#3b2a20;--green:#16a34a;--red:#dc2626;--accent:#c2410c;--soft:#7c6a5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Comic Sans MS","Segoe UI",Tahoma,Arial,sans-serif;display:flex;justify-content:center;min-height:100vh}
+#app{width:100%;max-width:520px;padding:18px;text-align:center}
+h1{color:var(--accent);font-size:2rem;margin:10px 0}
+h2{color:var(--accent);margin:8px 0}
+p{color:var(--soft)}
+.btn{display:block;width:100%;border:0;border-radius:14px;background:var(--card);color:var(--text);font:inherit;font-weight:bold;font-size:1.05rem;padding:12px;margin:10px 0;cursor:pointer}
+.btn small{display:block;font-weight:normal;color:var(--soft);margin-top:2px}
+.btn:hover{filter:brightness(.95)}
+.btn.go{background:var(--green);color:#fff;width:auto;margin:10px auto 0;padding:10px 28px}
+.link{background:none;border:0;color:var(--soft);font:inherit;cursor:pointer}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:1.2rem}
+.card{background:var(--card);border-radius:18px;padding:16px;margin:12px 0}
+#tm{color:var(--accent);font-weight:bold}
+.q{font-size:3rem;font-weight:bold;margin:8px 0;direction:ltr}
+input{font:inherit;font-size:2rem;width:7ch;text-align:center;border:0;border-radius:12px;padding:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.grid2 .btn,.grid5 .btn{margin:0;font-size:1.6rem}
+#fb{font-size:1.25rem;font-weight:bold;min-height:3.2rem}
+#lv{font-size:1.2rem;min-height:1.5rem}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const MODES = {
+  classic:{t:"🎲 קלאסי",d:"תרגילים אקראיים מ-1 עד 10",lives:3,qtime:10,input:"entry",kind:"normal",lo:1,hi:10},
+  table:{t:"📚 תרגול לוח כפל",d:"בוחרים לוח כפל אחד ומתרגלים אותו",lives:3,qtime:10,input:"entry",kind:"table",lo:1,hi:10},
+  missing:{t:"🕵️ המספר החסר",d:"למשל: 6 × ? = 42",lives:3,qtime:12,input:"entry",kind:"missing",lo:1,hi:10},
+  choice:{t:"🎯 בחירה מרובה",d:"4 תשובות, בוחרים את הנכונה",lives:3,qtime:8,input:"choice",kind:"normal",lo:1,hi:10},
+  timed:{t:"⚡ מרוץ נגד הזמן",d:"60 שניות. טעות עולה 3 שניות!",lives:null,total:60,input:"entry",kind:"normal",lo:1,hi:10},
+  expert:{t:"🧠 מומחים",d:"מספרים עד 12",lives:3,qtime:15,input:"entry",kind:"normal",lo:2,hi:12}
+};
+const $ = s => document.querySelector(s);
+const app = $("#app");
+const r = (a,b) => Math.floor(Math.random()*(b-a+1))+a;
+let best = {}, G = null, timer = null;
+try { best = JSON.parse(localStorage.getItem("mult-best") || "{}"); } catch(e) {}
+function save(){ try { localStorage.setItem("mult-best", JSON.stringify(best)); } catch(e) {} }
+function stop(){ clearInterval(timer); timer = null; }
+function later(fn, ms){ const g = G; setTimeout(() => { if (G === g && !G.over) fn(); }, ms); }
+
+function menu(){
+  stop(); G = null;
+  app.innerHTML = `<h1>🎮 משחקי לוח הכפל</h1><p>בחרו משחק:</p>` +
+    Object.entries(MODES).map(([k,m]) =>
+      `<button class="btn" onclick="pick('${k}')">${m.t}<small>${m.d}</small></button>`).join("");
+}
+function pick(k){ k === "table" ? tablePicker() : start(k); }
+function tablePicker(){
+  stop(); G = null;
+  app.innerHTML = `<h1>📚 איזה לוח כפל לתרגל?</h1><div class="grid5">` +
+    [1,2,3,4,5,6,7,8,9,10].map(n => `<button class="btn" onclick="start('table',${n})">${n}</button>`).join("") +
+    `</div><button class="link" style="margin-top:20px" onclick="menu()">⬅ חזרה לתפריט</button>`;
+}
+
+function start(key, table){
+  stop();
+  const m = MODES[key];
+  G = {key, table, m, bk: key === "table" ? "table" + table : key, score:0, streak:0,
+       lives:m.lives, locked:false, over:false, time:m.total || m.qtime};
+  G.bestStart = best[G.bk] || 0;
+  app.innerHTML = `<div class="top"><button class="link" onclick="menu()">⬅ תפריט</button><b id="sc"></b></div>
+    <h2>${m.t}${table ? " ×" + table : ""}</h2><div id="lv"></div><p id="bs"></p>
+    <div class="card"><div id="tm"></div><div class="q" id="q"></div><div id="inp"></div></div>
+    <div id="fb"></div><div id="end"></div>`;
+  timer = setInterval(tick, 1000);
+  next();
+}
+
+function tick(){
+  if (!G || G.over) return;
+  if (G.m.total){
+    G.time = Math.max(0, G.time - 1); timerTxt();
+    if (G.time <= 0) end();
+  } else if (!G.locked){
+    G.time--; timerTxt();
+    if (G.time <= 0) wrong(null, true);
+  }
+}
+function timerTxt(){ $("#tm").textContent = "⏱ " + G.time; }
+function upd(){
+  $("#sc").textContent = "⭐ ניקוד: " + G.score;
+  $("#lv").textContent = G.lives === null ? "" : "❤️".repeat(G.lives) + "🖤".repeat(G.m.lives - G.lives);
+  $("#bs").textContent = "שיא: " + (best[G.bk] || 0);
+}
+function fb(html, color){ const e = $("#fb"); e.innerHTML = html; e.style.color = color; }
+
+function next(){
+  if (G.over) return;
+  const m = G.m; let a, b;
+  if (m.kind === "table"){ a = G.table; b = r(1,10); if (Math.random() < .5) [a,b] = [b,a]; }
+  else { a = r(m.lo, m.hi); b = r(m.lo, m.hi); }
+  if (m.kind === "missing"){ G.ans = b; $("#q").textContent = `${a} × ? = ${a*b}`; }
+  else { G.ans = a*b; $("#q").textContent = `${a} × ${b}`; }
+  G.locked = false; fb("", "");
+  if (!m.total) G.time = m.qtime;
+  timerTxt(); upd();
+  if (m.input === "entry"){
+    if (!$("#ans")){
+      $("#inp").innerHTML = `<input id="ans" type="number" inputmode="numeric" autocomplete="off"><br><button class="btn go" onclick="submit()">בדיקה ✔</button>`;
+      $("#ans").onkeydown = e => { if (e.key === "Enter") submit(); };
+    }
+    $("#ans").value = ""; $("#ans").focus();
+  } else {
+    const o = new Set([G.ans]);
+    while (o.size < 4){ const d = G.ans + [-10,-5,-3,-2,-1,1,2,3,5,10][r(0,9)]; if (d > 0) o.add(d); }
+    const arr = [...o].sort(() => Math.random() - .5);
+    $("#inp").innerHTML = `<div class="grid2">` +
+      arr.map(v => `<button class="btn ch" data-v="${v}" onclick="judge(${v})">${v}</button>`).join("") + `</div>`;
+  }
+}
+
+function submit(){
+  const v = $("#ans").value.trim();
+  if (!/^\d+$/.test(v)){ fb("נא להקליד מספר 🔢", "var(--accent)"); return; }
+  judge(+v);
+}
+function judge(v){
+  if (!G || G.over || G.locked) return;
+  v === G.ans ? correct(v) : wrong(v);
+}
+function mark(v, color){
+  document.querySelectorAll(".ch").forEach(b => {
+    if (+b.dataset.v === v){ b.style.background = color; b.style.color = "#fff"; }
+  });
+}
+function correct(v){
+  G.locked = true; G.streak++;
+  const q = G.m.qtime, pts = 10 + (q && G.time >= q*.7 ? 5 : 0);
+  G.score += pts;
+  fb(`✅ נכון! +${pts}` + (G.streak >= 3 ? ` 🔥 רצף של ${G.streak}` : ""), "var(--green)");
+  mark(v, "var(--green)");
+  best[G.bk] = Math.max(best[G.bk] || 0, G.score); save(); upd();
+  later(next, G.m.total ? 400 : 900);
+}
+function wrong(v, timeout){
+  G.locked = true; G.streak = 0;
+  if (G.lives !== null) G.lives--; else G.time = Math.max(0, G.time - 3);
+  fb(`${timeout ? "⏰ נגמר הזמן!" : "❌ לא נכון."} התשובה: ${G.ans}`, "var(--red)");
+  mark(v, "var(--red)"); mark(G.ans, "var(--green)");
+  upd(); timerTxt();
+  if ((G.lives !== null && G.lives <= 0) || (G.m.total && G.time <= 0)){ end(); return; }
+  later(next, G.m.total ? 700 : 1500);
+}
+function end(){
+  if (G.over) return;
+  G.over = true; stop();
+  const rec = G.score > G.bestStart;
+  best[G.bk] = Math.max(best[G.bk] || 0, G.score); save(); upd();
+  $("#q").textContent = G.m.total ? "🏁" : "😢";
+  $("#tm").textContent = ""; $("#inp").innerHTML = "";
+  fb(`המשחק נגמר!<br>הניקוד שלך: ${G.score}${rec ? " 🏆 שיא חדש!" : ""}`, "var(--accent)");
+  $("#end").innerHTML = `<button class="btn" style="background:var(--accent);color:#fff" onclick="start('${G.key}',${G.table || "null"})">שחק שוב 🔄</button>
+    <button class="btn" onclick="menu()">תפריט ⬅</button>`;
+}
+menu();
+</script>
+</body>
+</html>
